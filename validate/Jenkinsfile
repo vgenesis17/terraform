@@ -1,0 +1,88 @@
+// On open PR execute pipeline
+pipeline {
+  agent any
+  stages {
+    stage ('Validate infrastructure changes') {
+      when {
+        anyOf {
+          changeset "**/*.tf" // Execute only if there are changes in any of the infra files
+          changeset "**/**/*.tf"
+        }
+      }
+      steps {
+        container('terraform') {
+          dir('jenkins') {
+            script {
+              sh 'terraform init && terraform fmt && terraform validate && terraform plan'
+            }
+          }
+          dir('environments/dev') {
+            script {
+              sh 'terraform init && terraform fmt && terraform validate && terraform plan'
+            }
+          }
+          dir('environments/prod') {
+            script {
+              sh 'terraform init && terraform fmt && terraform validate && terraform plan'
+            }
+          }
+          dir('prometheus') {
+            script {
+              sh 'terraform init && terraform fmt && terraform validate && terraform plan'
+            }
+          }
+          dir('grafana') {
+            script {
+              sh 'terraform init && terraform fmt && terraform validate && terraform plan'
+            }
+          }
+          dir('splunk') {
+            script {
+              sh 'terraform init && terraform fmt && terraform validate && terraform plan'
+            }
+          }
+        }
+      }
+    }
+    stage ('Build and push application image') {
+      when {
+        // Execute only if there are changes in any of the application files
+        anyOf {
+          changeset "application/*"
+          changeset "application/**/*"
+        }
+      }
+      environment {
+        PATH = "/busybox:/kaniko:$PATH"
+      }
+      steps {
+        container(name: 'kaniko', shell: '/busybox/sh') {
+          script {
+            sh '''#!/busybox/sh
+               /kaniko/executor --context `pwd`/application --destination=darkmeow/task-tracker:${GIT_COMMIT}
+            '''
+          }
+        }
+      }
+    }
+    stage ('Test application image') {
+      when {
+        anyOf {
+          // Execute only if there are changes in any of the application files
+          changeset "application/*"
+          changeset "application/**/*"
+        }
+      }
+      steps {
+        container('kubectl') {
+          script {
+            sh 'kubectl create namespace test && kubectl -n test run test-app --image=darkmeow/task-tracker:${GIT_COMMIT} --port=8000'
+            sh 'kubectl wait --for=condition=Ready -n test pod/test-app --timeout=300s && kubectl -n test expose pod test-app --name=test-app-svc --port=8000 --target-port=8000'
+            sh 'kubectl -n test port-forward svc/test-app-svc 8000:8000 &'
+            sh 'curl -f -s -o /dev/null -w "%{http_code}" http://localhost:8000/healthz && echo "App endpoint reachable" && kubectl delete namespace test'
+          }
+        }
+      }
+    }
+  }
+}

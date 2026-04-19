@@ -1,0 +1,90 @@
+global:
+  resolve_timeout: 10s
+  smtp_smarthost: "smtp.gmail.com:587"
+  smtp_from: "ateamopswork@gmail.com"
+  smtp_auth_username: "ateamopswork@gmail.com"
+  smtp_auth_password: "bhueogklhhtkrwgn"
+  smtp_require_tls: true
+
+route:
+  receiver: "general"
+  routes:
+    - match:
+        team: internal-infra
+      receiver: "a-team"
+
+    - match:
+        team: dev
+      receiver: "dev"
+
+    - match:
+        team: alertmanager
+      receiver: "alertmanager"
+
+    - match:
+        team: splunk
+      receiver: "splunk"
+
+    - match:
+        team: prom
+      receiver: "prom"
+
+    - match:
+        team: grafana
+      receiver: "grafana"
+
+receivers:
+  - name: "general"
+    email_configs:
+      - to: "ateamopswork@gmail.com"
+        send_resolved: true
+
+  - name: "a-team"
+    email_configs:
+      - to: "villagracia213@gmail.com"
+        send_resolved: true
+      - to: "sumalinogrex07@gmail.com"
+        send_resolved: true
+      - to: "duhigjohnhenry@gmail.com"
+        send_resolved: true
+      - to: "hkmbars@gmail.com"
+        send_resolved: true
+
+  - name: "alertmanager"
+    email_configs:
+      - to: "villagracia213@gmail.com"
+        send_resolved: true
+    webhook_configs:
+      - url: "http://172.104.54.113:30777/generic-webhook-trigger/invoke?token=critical"
+        send_resolved: true
+
+  - name: "dev"
+    email_configs:
+      - to: "villagracia213@gmail.com"
+        send_resolved: true
+    
+
+  - name: "prom"
+    email_configs:
+      - to: "villagracia213@gmail.com"
+        send_resolved: true
+      - to: "duhigjohnhenry@gmail.com"
+        send_resolved: true
+    webhook_configs:
+      - url: "http://172.104.54.113:30777/generic-webhook-trigger/invoke?token=critical"
+        send_resolved: true
+
+  - name: "splunk"
+    email_configs:
+      - to: "hkmbars@gmail.com"
+        send_resolved: true
+
+  - name: "grafana"
+    email_configs:
+      - to: "sumalinogrex07@gmail.com"
+        send_resolved: true
+      - to: "duhigjohnhenry@gmail.com"
+        send_resolved: true
+      - to: "villagracia213@gmail.com"
+        send_resolved: true
+   

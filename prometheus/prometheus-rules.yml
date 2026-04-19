@@ -1,0 +1,132 @@
+groups:
+  - name: + Application Alerts Production (task-tracker-prod)
+    rules:
+      - alert: TaskTrackerAppDown
+        expr: sum(up{job="task-tracker-prod-pods",pod_phase="Running"}) == 0  or (up{job="api", instance="task-tracker-svc-stable.task-tracker-prod.svc.cluster.local:5000"} == 0)
+        for: 1m
+        labels:
+          severity: critical
+          team: dev
+        annotations:
+          message: "No running Task Tracker pods in task-tracker-prod namespace!"
+
+      - alert: TaskTrackerHighErrorRate
+        expr: |
+          sum(rate(http_responses_created{job="task-tracker-prod-pods", code="404"}[5m]))
+          / sum(rate(http_responses_created{job="task-tracker-prod-pods"}[5m]))
+          > 0.05
+
+        for: 5m
+        labels:
+          severity: warning
+          team: dev
+        annotations:
+          message: "High error rate for Task Tracker in prod!"
+
+      - alert: TaskTrackerPodCrashLooping
+        expr: increase(kube_pod_container_status_restarts_total{job="task-tracker-prod"}[5m]) > 3 or sum(up{job="task-tracker-prod-pods", pod_phase="Pending"}) 
+        for: 5s
+        labels:
+          severity: warning
+          team: dev
+        annotations:
+          message: "Task Tracker pod in prod is crashlooping (restarted >3 times in 5m) or pod status Pending !"
+
+      - alert: HighMemoryUsageTaskTracker
+        expr: |
+          sum by (pod) (
+            container_memory_usage_bytes{job="task-tracker-prod-pods"}
+          ) / sum by (pod) (
+            kube_pod_container_resource_limits_memory_bytes{job="task-tracker-prod-pods"}
+          ) * 100 > 80
+        for: 1m
+        labels:
+          severity: warning
+          team: internal-infra
+        annotations:
+          message: "Task Tracker pod {{ $labels.pod }} in task-tracker-prod namespace is using high Memory (>80%) for 5 minutes."
+
+      - alert: HighCPUUsageTaskTracker
+        expr: |
+          sum by (pod) (
+            rate(container_cpu_usage_seconds_total{job="task-tracker-prod-pods"}[5m])
+          ) > 0.5
+        for: 5m
+        labels:
+          team: internal-infra
+          severity: warning
+        annotations:
+          message: "Task Tracker pod {{ $labels.pod }} in task-tracker-prod namespace is using high CPU (>0.5 cores) for 5 minutes."
+
+  - name: Application Alerts in Development (task-tracker-dev)
+    rules:
+      - alert: TaskTrackerAppDownDev
+        expr: sum(up{job="task-tracker-dev-pods", pod_phase="Running"}) == 0 or (up{job="api", instance="task-tracker-svc-stable.task-tracker-dev.svc.cluster.local:5000"} == 0)
+        for: 5s
+        labels:
+          severity: critical
+          team: dev
+        annotations:
+          message: "No running Task Tracker pods in task-tracker-dev namespace!"
+
+      - alert: TaskTrackerHighErrorRateDev
+        expr: |
+          sum(rate(http_responses_created{job="task-tracker-dev-pods", code="404"}[5m]))
+          /
+          sum(rate(http_responses_created{job="task-tracker-dev-pods"}[5m]))
+          > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          team: dev
+        annotations:
+          message: "High error rate (>5%) for Task Tracker in dev!"
+
+      - alert: TaskTrackerPodCrashLoopingDev
+        expr: increase(kube_pod_container_status_restarts_total{job="task-tracker-dev"}[5m]) > 3 or sum(up{job="task-tracker-dev-pods", pod_phase="Pending"}) > 0
+        for: 5m
+        labels:
+          severity: warning
+          team: dev
+        annotations:
+          message: "Task Tracker pod in dev is crashlooping (restarted >3 times in 5m) or status is Pending!"
+
+  - name: Kubernetes-Cluster Nodes Health Alerts
+    rules:
+      - alert: NodeDown
+        expr: up{job="kubernetes-nodes"} == 0
+        for: 10s
+        labels:
+          team: internal-infra
+          severity: critical
+        annotations:
+          message: "node {{ $labels.instance }} is down"
+
+  - name: Observability Stack Alerts
+    rules:
+      - alert: PrometheusDown
+        expr: up{job="prometheus-svc"} == 0
+        for: 10s
+        labels:
+          severity: critical
+          team: prom
+        annotations:
+          message: "Prometheus is down!"
+
+      - alert: AlertmanagerDown
+        expr: up{job="api", instance="alertmanager-svc.monitoring.svc.cluster.local:9093"} == 0
+        for: 10s
+        labels:
+          severity: critical
+          team: alertmanager
+        annotations:
+          message: "Alertmanager is down!"
+
+      - alert: GrafanaDown
+        expr: up{job="api", instance="grafana.grafana.svc.cluster.local:3000"} == 0
+        for: 10s
+        labels:
+          severity: critical
+          team: grafana
+        annotations:
+          message: "Grafana server is down!"

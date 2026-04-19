@@ -1,0 +1,149 @@
+global:
+  scrape_interval: 15s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - alertmanager-svc.monitoring.svc.cluster.local:9093
+rule_files:
+  - "rules.yml"
+scrape_configs:
+  - job_name: 'kubernetes-nodes'
+    kubernetes_sd_configs:
+      - role: node
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_node_address_InternalIP]
+        target_label: __address__
+        replacement: $1:9100
+        action: replace
+      - source_labels: [__meta_kubernetes_node_name]
+        target_label: kubernetes_node
+  - job_name: "api"
+    static_configs:
+      - targets:
+          - "alertmanager-svc.monitoring.svc.cluster.local:9093"
+          - "grafana.grafana.svc.cluster.local:3000"
+          - "task-tracker-svc-stable.task-tracker-dev.svc.cluster.local:5000"
+          - "task-tracker-svc-stable.task-tracker-prod.svc.cluster.local:5000"
+  
+  
+  - job_name: "task-tracker-prod-pods"
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names:
+            - task-tracker-prod
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+        action: keep
+        regex: "true"
+
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+        action: replace
+        target_label: __metrics_path__
+        regex: (.+)
+     
+      - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+        action: replace
+        regex: ([^:]+)(?::\d+)?;(\d+)
+        replacement: $1:$2
+        target_label: __address__
+    
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+
+      # Add pod phase as a label
+      - source_labels: [__meta_kubernetes_pod_phase]
+        target_label: pod_phase
+
+  - job_name: "task-tracker-dev-pods"
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names:
+            - task-tracker-dev
+    relabel_configs:
+      
+      - source_labels: [__meta_kubernetes_pod_phase]
+        target_label: pod_phase
+
+      - action: replace
+        target_label: __metrics_path__
+        replacement: /metrics
+
+      - action: replace
+        target_label: __address__
+        replacement: $1:5000
+        source_labels: [__meta_kubernetes_pod_ip]
+        
+  - job_name: 'kubelet-cadvisor'
+    kubernetes_sd_configs:
+      - role: node
+    scheme: https
+    tls_config:
+      insecure_skip_verify: true
+    bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+    relabel_configs:
+      - source_labels: [__metrics_path__]
+        target_label: __metrics_path__
+        replacement: /metrics/cadvisor
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+
+  - job_name: 'kube-state-metrics'
+    kubernetes_sd_configs:
+      - role: endpoints
+        namespaces:
+          names:
+            - monitoring
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_service_name]
+        regex: kube-state-metrics
+        action: keep
+
+      - source_labels: [__meta_kubernetes_endpoint_address_target_name]
+        target_label: instance
+# Observability tools
+  - job_name: 'node-exporter'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: ['monitoring']
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: node-exporter
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_ip]
+        target_label: __address__
+        replacement: $1:9100
+  
+  - job_name: 'prometheus-svc'
+    static_configs:
+      - targets: 
+        - prometheus-service.monitoring.svc.cluster.local:9090
+    basic_auth:
+      username: "admin"
+      password: "test"
+      
+  - job_name: 'prometheus'
+    kubernetes_sd_configs:
+      - role: endpoints
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_namespace]
+        action: keep
+        regex: prometheus-service;monitoring
+    basic_auth:
+      username: "admin"
+      password: "test"
+        
+  - job_name: 'alertmanager'
+    kubernetes_sd_configs:
+      - role: endpoints
+        namespaces:
+          names: ['monitoring']
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_service_name]
+        action: keep
+        regex: alertmanager-svc
+

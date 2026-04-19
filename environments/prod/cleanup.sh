@@ -1,0 +1,1 @@
+terraform destroy -auto-approve && kubectl delete pv task-tracker-pv

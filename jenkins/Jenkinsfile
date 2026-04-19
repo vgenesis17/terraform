@@ -1,0 +1,98 @@
+// On merge PR execute pipeline
+pipeline {
+  agent any
+  stages {
+    stage ('Applying infrastructure changes') {
+      when {
+        changeset "**/*.tf" // Execute only if there are changes in any of the infra files
+      }
+      steps {
+        container('terraform') {
+          dir('environments/dev') {
+            script {
+              sh 'terraform init && terraform apply -auto-approve'
+            }
+          }
+          dir('environments/prod') {
+            script {
+              sh 'terraform init && terraform apply -auto-approve'
+            }
+          }
+          dir('prometheus') {
+            script {
+              sh 'terraform init && terraform apply -auto-approve'
+            }
+          }
+          dir('grafana') {
+            script {
+              sh 'terraform init && terraform apply -auto-approve'
+            }
+          }
+          dir('splunk') {
+            script {
+              sh 'terraform init && terraform apply -auto-approve'
+            }
+          }
+          dir('jenkins') {
+            script {
+              sh 'terraform init && terraform apply -auto-approve'
+            }
+          }
+        }
+      }
+    }
+    stage ('Post-apply smoke test') {
+      when {
+        changeset "**/*.tf" // Execute only if there are changes in any of the infra files
+      }
+      steps {
+        container('kubectl') {
+          sh 'kubectl get namespace task-tracker-dev'
+          sh """
+             [ "\$(curl -s -g -u "admin:test" "http://172.104.42.88:30895/api/v1/query?query=max(up{job=\\"kubernetes-nodes\\"})" | jq -r '.data.result[0].value[1]')" -gt 0 ]
+          """
+          sh 'curl -f -s -o /dev/null -w "%{http_code}" http://172.104.42.88:30082/healthz'
+        }
+      }
+    }
+    stage ('Deploy application') {
+      when {
+        anyOf {
+          // Execute only if there are changes in any of the application files
+          changeset "application/*"
+          changeset "application/**/*"
+        }
+      }
+      steps {
+        container(name: 'kaniko', shell: '/busybox/sh') {
+          script {
+            sh '''#!/busybox/sh
+               /kaniko/executor --context `pwd`/application --destination=darkmeow/task-tracker:${GIT_COMMIT}
+            '''
+          }
+        }
+        container('terraform') { // Change the image of the the canary
+          dir('environments/prod') {
+            script {
+              sh """
+                 terraform init && \
+                 terraform apply -var="replicas_canary=1" -var="replicas_stable=3" -var=image_canary="darkmeow/task-tracker:${GIT_COMMIT}" -auto-approve && \
+                 terraform apply -var="replicas_canary=2" -var="replicas_stable=2" -var=image_canary="darkmeow/task-tracker:${GIT_COMMIT}" -auto-approve && \
+                 terraform apply -var="replicas_canary=3" -var="replicas_stable=1" -var=image_canary="darkmeow/task-tracker:${GIT_COMMIT}" -auto-approve && \
+                 terraform apply -var="replicas_canary=4" -var="replicas_stable=0" -var=image_canary="darkmeow/task-tracker:${GIT_COMMIT}" -auto-approve && \
+                 terraform apply -var="replicas_canary=4" -var="replicas_stable=4" -var=image_canary="darkmeow/task-tracker:${GIT_COMMIT}" -var=image="darkmeow/task-tracker:${GIT_COMMIT}" -auto-approve && \
+                 terraform apply -var="replicas_canary=0" -var=image="darkmeow/task-tracker:${GIT_COMMIT}" -auto-approve
+              """
+            }
+          }
+        }
+      }
+    }
+  }
+  post {
+    failure {
+      echo 'Build failed, rolling back to last successful build.'
+      build job: 'rollback', propagate: false
+    }
+  }
+}

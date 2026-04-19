@@ -1,0 +1,288 @@
+controller:
+  jenkinsUrl: "http://http://172.104.35.231:30777"
+  serviceType: NodePort
+  nodePort: 30777
+  prometheus:
+    enabled: true
+  admin:
+    username: "admin"
+  resources:
+    requests:
+      cpu: "50m"
+      memory: "256Mi"
+    limits:
+      cpu: "500m"
+      memory: "1Gi"
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: "kubernetes.io/hostname"
+                operator: In
+                values:
+                  - "lke517000-746530-2b215a700000"
+  installPlugins:
+    - github:latest
+    - configuration-as-code:latest
+    - workflow-aggregator:latest
+    - kubernetes:latest
+    - kubernetes-cli:latest
+    - docker-plugin:latest
+    - docker-workflow:latest
+    - job-dsl:latest
+    - prometheus:latest
+    - github-branch-source:latest
+    - generic-webhook-trigger:latest
+  containerEnvFrom:
+    - secretRef:
+        name: kube-cert
+    - secretRef:
+        name: git-secret
+    - secretRef:
+        name: grafana-secret
+  JCasC:
+    defaultConfig: true
+    configScripts:
+      jenkins: |
+        jenkins:
+          globalNodeProperties:
+            - envVars:
+                env:
+                - key: "KUBE_CERT"
+                  value: "${KUBE_CERT}"
+      credentials: |
+        credentials:
+          system:
+            domainCredentials:
+              - credentials:
+                  - usernamePassword:
+                      scope: GLOBAL
+                      id: "git-cred"
+                      description: "Credentials for Github"
+                      username: "${GIT_USERNAME}"
+                      password: "${GIT_PASSWORD}"
+                  - string:
+                      scope: GLOBAL
+                      id: "github-webhook"
+                      secret: "${GIT_WEBHOOK_TOKEN}"
+                      description: "github-webhook creds"
+      pipeline-job: |
+        jobs:
+          - script: >
+              multibranchPipelineJob('continuous-integration') {
+                branchSources {
+                  branchSource {
+                    source {
+                      github {
+                        id('continuous-integration-test')
+                        credentialsId('git-cred')
+                        repositoryUrl('https://github.com/opswerks-academy/i9b-iac')
+                        repository('i9b-iac')
+                        repoOwner('opswerks-academy')
+                        apiUri('https://api.github.com')
+                        configuredByUrl(false)
+                        traits {
+                          gitHubPullRequestDiscovery {
+                            strategyId(2) // Merging the pull request with the current target branch revision
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+                factory {
+                  workflowBranchProjectFactory {
+                    scriptPath('validate/Jenkinsfile')
+                  }
+                }
+              }
+          - script: >
+              pipelineJob('continuous-deployment') {
+                definition {
+                  triggers {
+                    githubPush()
+                  }
+                  cpsScm {
+                    scm {
+                      git {
+                        remote {
+                          url('https://github.com/opswerks-academy/i9b-iac.git')
+                          credentials('git-cred')
+                        }
+                        branch('*/main')
+                      }
+                    }
+                    scriptPath('jenkins/Jenkinsfile')
+                  }
+                }
+              }
+          - script: >
+              pipelineJob('self-healing') {
+                triggers {
+                  genericTrigger {
+                    genericVariables {
+                      genericVariable {
+                        key("alertname")
+                        value("\$.alerts[*].labels.alertname")
+                      }
+                      genericVariable {
+                        key("status")
+                        value("\$.status")
+                      }
+                    }
+                    token('critical')
+                    printContributedVariables(true)
+                    printPostContent(true)
+                    causeString('Infrastructure concerns')
+                  }
+                }
+                definition {
+                  cps {
+                    sandbox()
+                    script("""\
+                      pipeline {
+                        agent any
+                        stages {
+                          stage('namespace-deletion') {
+                            when {
+                              expression {
+                                return env.status == "firing" && env.alertname_0 == "TaskTrackerAppDownDev"
+                              }
+                            }
+                            steps {
+                              git branch: 'main', credentialsId: 'git-cred', url: 'https://github.com/opswerks-academy/i9b-iac.git'
+                              container('terraform') {
+                                dir('environments/dev') {
+                                  script {
+                                    sh 'terraform init && terraform apply -auto-approve'
+                                  }
+                                }
+                              }
+                            }
+                          }
+                          stage('app-recovery') {
+                            when {
+                              expression {
+                                return env.status == "firing" && env.alertname_0 == "TaskTrackerAppDown"
+                              }
+                            }
+                            steps {
+                              git branch: 'main', credentialsId: 'git-cred', url: 'https://github.com/opswerks-academy/i9b-iac.git'
+                              container('terraform') {
+                                dir('environments/prod') {
+                                  script {
+                                    sh 'terraform init && terraform apply -auto-approve'
+                                  }
+                                }
+                              }
+                            }
+                          }
+                          stage('grafana-recovery') {
+                            when {
+                              expression {
+                                return env.status == "firing" && env.alertname_0 == "GrafanaDown"
+                              }
+                            }
+                            steps {
+                              git branch: 'main', credentialsId: 'git-cred', url: 'https://github.com/opswerks-academy/i9b-iac.git'
+                              container('terraform') {
+                                dir('grafana') {
+                                  script {
+                                    sh 'terraform init && terraform apply -auto-approve'
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    """.stripIndent())
+                  }
+                }
+              }
+      unclassified: |
+        unclassified:
+          gitHubPluginConfig:
+            configs:
+              - name: "Github"
+                credentialsId: "github-webhook"
+            hookUrl: "http://http://172.104.35.231:30777/github-webhook/"
+persistence:
+  enabled: true
+  storageClass: "linode-block-storage-retain"
+  accessMode: "ReadWriteOnce"
+  size: "1Gi"
+agent:
+  disableDefaultAgent: true
+  podTemplates:
+    buildAgent: |
+      - name: jenkins-build-agent
+        namespace: jenkins
+        label: jenkins-build-agent
+        serviceAccount: jenkins-cluster
+        nodeUsageMode: NORMAL
+        containers:
+          - name: kubectl
+            image: djohnacademy/case-study:latest
+            command: "cat"
+            ttyEnabled: true
+          - name: kaniko
+            image: gcr.io/kaniko-project/executor:debug
+            command: "/busybox/cat"
+            ttyEnabled: true
+          - name: terraform
+            image: hashicorp/terraform
+            command: "cat"
+            ttyEnabled: true
+            envVars:
+              - envVar:
+                  key: "TF_VAR_terraform_rc"
+                  value: "/root/.terraformrc"
+              - envVar:
+                  key: "TF_VAR_docker_secret"
+                  value: "/kaniko/.docker/config.json"
+              - envVar:
+                  key: "TF_VAR_kube_config"
+                  value: "/root/.kube/config"
+              - envVar:
+                  key: "TF_VAR_using_namespace"
+                  value: "jenkins"
+              - secretEnvVar:
+                  key: "TF_VAR_jenkins_admin_password"
+                  secretName: "jenkins-admin-password"
+                  secretKey: "password"
+              - envVar:
+                  key: "TF_VAR_kube_cert"
+                  value: "${KUBE_CERT}"
+              - envVar:
+                  key: "TF_VAR_git_username"
+                  value: "${GIT_USERNAME}"
+              - envVar:
+                  key: "TF_VAR_git_password"
+                  value: "${GIT_PASSWORD}"
+              - envVar:
+                  key: "TF_VAR_git_webhook_token"
+                  value: "${GIT_WEBHOOK_TOKEN}"
+              - envVar:
+                  key: "TF_VAR_grafana_user"
+                  value: "${GRAFANA_USER}"
+              - envVar:
+                  key: "TF_VAR_grafana_password"
+                  value: "${GRAFANA_PASSWORD}"
+              - envVar:
+                  key: "TF_VAR_prometheus_user"
+                  value: "${PROMETHEUS_USER}"
+              - envVar:
+                  key: "TF_VAR_prometheus_password"
+                  value: "${PROMETHEUS_PASSWORD}"
+        volumes:
+          - secretVolume:
+              mountPath: "/kaniko/.docker"
+              secretName: "docker-secret"
+          - secretVolume:
+              mountPath: "/root"
+              secretName: "terraform-secret"
+          - secretVolume:
+              mountPath: "/root/.kube"
+              secretName: "kube-config"

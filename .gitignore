@@ -1,0 +1,30 @@
+data/
+academy-9b-iac-kubeconfig.yaml
+*.tfstate
+*.tfstate.backup
+.terraform/
+.terraform.lock.hcl
+crash.log
+override.tf
+override.tf.json
+
+
+# Local .terraform directories
+**/.terraform/*
+
+# .tfvars files, which are likely to contain sensitive data such as
+# access keys, passwords, and other secrets.
+*.tfvars
+*.tfvars.json
+
+prometheus/.terraform.tfstate.lock.info
+prometheus/.htpasswd
+prometheus/auth
+prometheus/ca.crt
+prometheus/client.crt
+prometheus/client.key
+client.key
+client.crt
+ca.crt
+
+grafana.tfvars
